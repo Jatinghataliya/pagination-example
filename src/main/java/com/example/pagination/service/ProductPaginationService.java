@@ -11,11 +11,8 @@ import com.example.pagination.entity.Product;
 import com.example.pagination.exception.BadRequestException;
 import com.example.pagination.exception.InvalidCursorException;
 import com.example.pagination.repository.ProductRepository;
-import com.example.pagination.repository.ProductSpecifications;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -47,15 +44,18 @@ public class ProductPaginationService {
     public PaginatedResponse<ProductItem> page(ProductFilter filter, String sortValue, int page, int size) {
         validateFilter(filter);
         SortConfig sort = SortConfig.parse(sortValue);
-        Page<Product> result = repository.findAll(ProductSpecifications.forFilter(filter),
-                PageRequest.of(page - 1, size, sort.toSpringSort()));
-        boolean hasPrev = page > 1 && result.getTotalElements() > 0;
-        boolean hasNext = result.hasNext();
+        long total = repository.count(filter);
+        long offset = (long) (page - 1) * size;
+        List<Product> products = repository.findPage(filter, sort, offset, size);
+        boolean hasPrev = page > 1 && total > 0;
+        boolean hasNext = (long) page * size < total;
         String nextUrl = hasNext ? pageUrl(filter, sort, page + 1, size) : null;
         String prevUrl = hasPrev ? pageUrl(filter, sort, page - 1, size) : null;
+        long totalPageCount = total / size + (total % size == 0 ? 0 : 1);
+        int totalPages = (int) Math.min(Integer.MAX_VALUE, totalPageCount);
         PaginationMeta meta = new PaginationMeta("PAGE", size, hasNext, hasPrev, null, null,
-                result.getTotalElements(), result.getTotalPages(), nextUrl, prevUrl);
-        return response(result.getContent(), meta);
+                total, totalPages, nextUrl, prevUrl);
+        return response(products, meta);
     }
 
     public PaginatedResponse<ProductItem> offset(ProductFilter filter, String sortValue, long offset, int limit) {
@@ -64,8 +64,8 @@ public class ProductPaginationService {
         if (offset > Integer.MAX_VALUE) {
             throw new BadRequestException("offset must not exceed 2147483647");
         }
-        long total = repository.count(ProductSpecifications.forFilter(filter));
-        List<Product> products = repository.findOffset(filter, sort.toSpringSort(), (int) offset, limit);
+        long total = repository.count(filter);
+        List<Product> products = repository.findOffset(filter, sort, (int) offset, limit);
         boolean hasPrev = offset > 0 && total > 0;
         boolean hasNext = offset + products.size() < total;
         long nextOffset = offset + limit;
@@ -91,7 +91,7 @@ public class ProductPaginationService {
         boolean hasNext = fetched.size() > limit;
         List<Product> products = hasNext ? fetched.subList(0, limit) : fetched;
         boolean hasPrev = !products.isEmpty() && repository.existsOnSide(filter, sort,
-                sortValue(products.get(0), sort), products.get(0).getId(), CursorDirection.PREV);
+                sortValue(products.get(0), sort), products.get(0).id(), CursorDirection.PREV);
         String nextUrl = hasNext && !products.isEmpty()
                 ? keysetUrl(filter, sort, products.get(products.size() - 1), limit)
                 : null;
@@ -128,14 +128,14 @@ public class ProductPaginationService {
             hasNext = moreInTravelDirection;
             hasPrev = !products.isEmpty()
                     ? repository.existsOnSide(filter, sort, sortValue(products.get(0), sort),
-                    products.get(0).getId(), CursorDirection.PREV)
+                    products.get(0).id(), CursorDirection.PREV)
                     : payload != null && repository.existsOnSide(filter, sort, anchorValue, anchorId,
                     CursorDirection.PREV);
         } else {
             hasPrev = moreInTravelDirection;
             hasNext = !products.isEmpty()
                     ? repository.existsOnSide(filter, sort, sortValue(products.get(products.size() - 1), sort),
-                    products.get(products.size() - 1).getId(), CursorDirection.NEXT)
+                    products.get(products.size() - 1).id(), CursorDirection.NEXT)
                     : payload != null && repository.existsOnSide(filter, sort, anchorValue, anchorId,
                     CursorDirection.NEXT);
         }
@@ -199,11 +199,11 @@ public class ProductPaginationService {
 
     private String encodeCursor(Product product, SortConfig sort, CursorDirection direction, String filterHash) {
         return cursorCodec.encode(new CursorPayload(sort.field().externalName(),
-                sortValue(product, sort).toString(), product.getId(), sort.direction().name(), direction, filterHash));
+                sortValue(product, sort).toString(), product.id(), sort.direction().name(), direction, filterHash));
     }
 
     private Object sortValue(Product product, SortConfig sort) {
-        return sort.field() == SortConfig.SortField.CREATED_AT ? product.getCreatedAt() : product.getPrice();
+        return sort.field() == SortConfig.SortField.CREATED_AT ? product.createdAt() : product.price();
     }
 
     private String filterHash(ProductFilter filter, SortConfig sort) {
@@ -239,7 +239,7 @@ public class ProductPaginationService {
     }
 
     private String keysetUrl(ProductFilter filter, SortConfig sort, Product anchor, int limit) {
-        return baseUrl("/keyset", filter, sort).queryParam("afterId", anchor.getId())
+        return baseUrl("/keyset", filter, sort).queryParam("afterId", anchor.id())
                 .queryParam("afterSortValue", sortValue(anchor, sort)).queryParam("limit", limit)
                 .build().encode().toUriString();
     }

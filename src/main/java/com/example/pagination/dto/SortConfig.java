@@ -1,9 +1,8 @@
 package com.example.pagination.dto;
 
 import com.example.pagination.exception.BadRequestException;
-import org.springframework.data.domain.Sort;
 
-public record SortConfig(SortField field, Sort.Direction direction) {
+public record SortConfig(SortField field, Direction direction) {
 
     public static SortConfig parse(String value) {
         String normalized = value == null || value.isBlank() ? "createdAt,desc" : value.trim();
@@ -16,40 +15,45 @@ public record SortConfig(SortField field, Sort.Direction direction) {
             case "price" -> SortField.PRICE;
             default -> throw new BadRequestException("Unsupported sort field");
         };
-        Sort.Direction direction = switch (parts[1]) {
-            case "asc" -> Sort.Direction.ASC;
-            case "desc" -> Sort.Direction.DESC;
+        Direction direction = switch (parts[1]) {
+            case "asc" -> Direction.ASC;
+            case "desc" -> Direction.DESC;
             default -> throw new BadRequestException("Unsupported sort direction");
         };
         return new SortConfig(field, direction);
     }
 
-    public Sort toSpringSort() {
-        return Sort.by(direction, field.property()).and(Sort.by(direction, "id"));
+    public String directionSql() {
+        return direction.name();
     }
 
     public String externalValue() {
-        return field.externalName() + "," + direction.name().toLowerCase();
+        return field.externalName() + "," + direction.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     public enum SortField {
-        CREATED_AT("createdAt", "createdAt"),
+        CREATED_AT("createdAt", "created_at"),
         PRICE("price", "price");
 
         private final String externalName;
-        private final String property;
+        private final String sqlColumn;
 
-        SortField(String externalName, String property) {
+        SortField(String externalName, String sqlColumn) {
             this.externalName = externalName;
-            this.property = property;
+            this.sqlColumn = sqlColumn;
         }
 
         public String externalName() {
             return externalName;
         }
 
-        public String property() {
-            return property;
+        public String sqlColumn() {
+            return sqlColumn;
         }
+    }
+
+    public enum Direction {
+        ASC,
+        DESC
     }
 }

@@ -14,6 +14,40 @@ pagination for PostgreSQL.
 The application validates the existing database schema at startup; it does not
 automatically execute the DDL.
 
+## Swagger / OpenAPI
+
+After starting the application, open
+`http://localhost:8080/swagger-ui/index.html` for the interactive Swagger UI.
+The generated OpenAPI JSON is available at `http://localhost:8080/v3/api-docs`.
+The UI documents all four pagination endpoints, their shared filters, request
+parameters, and response schemas.
+
+## Docker
+
+Build the image from the project root:
+
+```shell
+docker build -t pagination-api .
+```
+
+Apply `src/main/resources/schema.sql` to a reachable PostgreSQL database before
+starting the container. Then run it, providing database connection settings
+and a private cursor-signing secret of at least 32 UTF-8 bytes:
+
+```powershell
+docker run --rm -p 8080:8080 `
+  -e "DATABASE_URL=jdbc:postgresql://host.docker.internal:5432/products" `
+  -e "DATABASE_USERNAME=postgres" `
+  -e "DATABASE_PASSWORD=your-database-password" `
+  -e "PAGINATION_CURSOR_SECRET=replace-with-a-private-secret-of-at-least-32-bytes" `
+  pagination-api
+```
+
+Use the database hostname reachable from the container. Do not put production
+database passwords or cursor secrets in source control or image build
+arguments; provide them through your deployment platform's secret management.
+The image uses a Java 21 JRE and runs the application as a non-root user.
+
 ## Project structure
 
 Java code is grouped by application responsibility:
@@ -22,15 +56,19 @@ Java code is grouped by application responsibility:
 src/main/java/com/example/pagination/
 ├── controller/   # REST endpoint mappings and request parameters
 ├── dto/          # Request/filter DTOs, response records, cursor payloads, sort config
-├── entity/       # JPA entities
+├── entity/       # Immutable product row model
 ├── exception/    # API error handler and request/cursor exceptions
 ├── model/        # Domain enums and shared model types
-├── repository/   # Spring Data repositories, specifications, custom query implementation
+├── repository/   # JDBC repositories and parameterized SQL queries
 └── service/      # Pagination orchestration and cursor signing/verification
 ```
 
 The application entry point remains in the root package so Spring component
 scanning includes all of these packages.
+
+Persistence uses Spring JDBC (`NamedParameterJdbcTemplate`), not JPA or
+Hibernate. The application expects the PostgreSQL schema to be created from
+`src/main/resources/schema.sql`; it does not run schema DDL automatically.
 
 ## Common query parameters
 

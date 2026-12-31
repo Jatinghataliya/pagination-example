@@ -1,13 +1,11 @@
 package com.example.pagination;
 
-import com.example.pagination.entity.Product;
-import com.example.pagination.model.ProductStatus;
-import com.example.pagination.repository.ProductRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -20,6 +18,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
 
@@ -40,7 +39,7 @@ class ProductPaginationIntegrationTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+        registry.add("spring.sql.init.mode", () -> "always");
         registry.add("pagination.cursor.secret", () -> "integration-test-secret-key-at-least-32-bytes");
     }
 
@@ -48,23 +47,17 @@ class ProductPaginationIntegrationTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private ProductRepository repository;
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
-        repository.deleteAll();
+        jdbcTemplate.update("DELETE FROM products");
         Instant createdAt = Instant.parse("2025-01-01T00:00:00Z");
-        List<Product> products = List.of(
-                product("A", "electronics", "10.0000", createdAt),
-                product("B", "electronics", "10.0000", createdAt),
-                product("C", "electronics", "10.0000", createdAt),
-                product("D", "electronics", "10.0000", createdAt),
-                product("E", "electronics", "10.0000", createdAt)
-        );
-        repository.saveAll(products);
+        List.of("A", "B", "C", "D", "E")
+                .forEach(name -> insertProduct(name, "electronics", "10.0000", createdAt));
     }
 
     @Test
@@ -89,9 +82,8 @@ class ProductPaginationIntegrationTest {
     void deletedCursorAnchorDoesNotBlockForwardTraversal() throws Exception {
         JsonNode first = getJson("/api/v1/products/cursor?sort=price,asc&limit=2");
         UUID anchorId = UUID.fromString(first.path("data").get(1).path("id").asText());
-        Product anchor = repository.findById(anchorId).orElseThrow();
-        anchor.setDeletedAt(Instant.now());
-        repository.save(anchor);
+        jdbcTemplate.update("UPDATE products SET deleted_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now()), anchorId);
 
         JsonNode second = getJson("/api/v1/products/cursor?sort=price,asc&limit=2&cursor="
                 + first.path("pagination").path("nextCursor").asText());
@@ -128,10 +120,12 @@ class ProductPaginationIntegrationTest {
         assertThat(second.path("data").get(0).path("id").asText()).isNotEqualTo(anchorId);
     }
 
-    private Product product(String name, String category, String price, Instant createdAt) {
-        Product product = new Product(name, category, new BigDecimal(price), ProductStatus.ACTIVE, createdAt);
-        product.setId(UUID.nameUUIDFromBytes(name.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        return product;
+    private void insertProduct(String name, String category, String price, Instant createdAt) {
+        UUID id = UUID.nameUUIDFromBytes(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        jdbcTemplate.update("""
+                INSERT INTO products (id, name, category, price, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, id, name, category, new BigDecimal(price), "ACTIVE", Timestamp.from(createdAt));
     }
 
     private JsonNode getJson(String uri) throws Exception {

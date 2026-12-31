@@ -17,12 +17,12 @@ public record ProductItem(
 ) {
     public static ProductItem from(Product product) {
         return new ProductItem(
-                product.getId(),
-                product.getName(),
-                product.getCategory(),
-                product.getPrice(),
-                product.getStatus(),
-                product.getCreatedAt()
+                product.id(),
+                product.name(),
+                product.category(),
+                product.price(),
+                product.status(),
+                product.createdAt()
         );
     }
 }
